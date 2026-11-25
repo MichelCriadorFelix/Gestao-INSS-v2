@@ -15,6 +15,7 @@ import {
   startOfDay
 } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
+import { PERICIA_ACIDENTE_DOCS, periciaAcidenteRespostas, periciaAcidentePostura, periciaAcidenteFoco } from './periciaAcidente';
 import { 
   ChevronLeftIcon, 
   ChevronRightIcon, 
@@ -197,6 +198,7 @@ const Agenda: React.FC<AgendaProps> = ({ events, clients, contracts, user, darkM
     const diseaseType = event.diseaseType || 'ortopedica';
     const isFem = gender === 'F';
     const isBpc = benefitType === 'bpc';
+    const isAcidente = benefitType === 'acidente';
     const isSocial = event.type === 'perícia' && event.description?.toLowerCase().includes('social');
 
     const dateFormatted = event.date
@@ -228,6 +230,8 @@ const Agenda: React.FC<AgendaProps> = ({ events, clients, contracts, user, darkM
         `✅ Certidão de nascimento dos menores\n` +
         `✅ Se houver idoso ou deficiente na casa, documentos deles também\n\n` +
         `💡 *Importante:* Bolsa Família e BPC de outro morador *não entram* no cálculo de renda — isso é lei.`;
+    } else if (isAcidente) {
+      docs = PERICIA_ACIDENTE_DOCS;
     } else {
       docs = `Organize assim, nessa ordem:\n` +
         `1️⃣ Laudo médico com o CID (diagnóstico) — *esse vem primeiro*\n` +
@@ -322,6 +326,14 @@ const Agenda: React.FC<AgendaProps> = ({ events, clients, contracts, user, darkM
       
       if (isBpc) {
         respostas += `\n\n🎯 *FOCO DO BENEFÍCIO (BPC/LOAS):* O objetivo principal aqui é provar o seu *impedimento de longo prazo*. O perito precisa entender as *barreiras* que a doença impõe para que você participe da sociedade em igualdade com as outras pessoas. Foque no quanto você precisa de ajuda de terceiros para viver de forma independente.`;
+      } else if (isAcidente) {
+        // Auxílio-acidente: sequela permanente + redução da capacidade (não incapacidade total). Para condições psiquiátricas/neurológicas
+        // mantém o texto da condição e só acrescenta o foco; nas demais usa a orientação própria do acidente.
+        if (diseaseType !== 'psiquiatrica' && diseaseType !== 'neurologica') {
+          respostas = periciaAcidenteRespostas({ pronoun, pronoun3 });
+          postura = periciaAcidentePostura({ isFem, perito });
+        }
+        respostas += periciaAcidenteFoco({ isFem, pronoun });
       } else {
         respostas += `\n\n🎯 *FOCO DO BENEFÍCIO (Incapacidade):* O objetivo principal aqui é provar a sua *incapacidade para o trabalho*. O perito precisa entender exatamente como a sua doença te impede de exercer a sua profissão ou qualquer outra atividade laboral.`;
       }
@@ -825,14 +837,18 @@ const Agenda: React.FC<AgendaProps> = ({ events, clients, contracts, user, darkM
                     {/* Tipo de Benefício */}
                     <div>
                       <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">Tipo de Benefício</label>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         <button type="button"
                           onClick={() => setFormData({ ...formData, benefitType: 'incapacidade' })}
-                          className={`flex-1 py-2 rounded-lg text-sm font-bold border transition ${formData.benefitType === 'incapacidade' || !formData.benefitType ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white dark:bg-bordeaux-900/40 border-slate-200 dark:border-gold-500/15 text-slate-600 dark:text-slate-400'}`}
+                          className={`flex-1 min-w-[110px] py-2 rounded-lg text-sm font-bold border transition ${formData.benefitType === 'incapacidade' || !formData.benefitType ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white dark:bg-bordeaux-900/40 border-slate-200 dark:border-gold-500/15 text-slate-600 dark:text-slate-400'}`}
                         >🏥 Incapacidade</button>
                         <button type="button"
+                          onClick={() => setFormData({ ...formData, benefitType: 'acidente' })}
+                          className={`flex-1 min-w-[110px] py-2 rounded-lg text-sm font-bold border transition ${formData.benefitType === 'acidente' ? 'bg-teal-600 text-white border-teal-600' : 'bg-white dark:bg-bordeaux-900/40 border-slate-200 dark:border-gold-500/15 text-slate-600 dark:text-slate-400'}`}
+                        >🩹 Auxílio-Acidente</button>
+                        <button type="button"
                           onClick={() => setFormData({ ...formData, benefitType: 'bpc' })}
-                          className={`flex-1 py-2 rounded-lg text-sm font-bold border transition ${formData.benefitType === 'bpc' ? 'bg-amber-500 text-white border-amber-500' : 'bg-white dark:bg-bordeaux-900/40 border-slate-200 dark:border-gold-500/15 text-slate-600 dark:text-slate-400'}`}
+                          className={`flex-1 min-w-[110px] py-2 rounded-lg text-sm font-bold border transition ${formData.benefitType === 'bpc' ? 'bg-amber-500 text-white border-amber-500' : 'bg-white dark:bg-bordeaux-900/40 border-slate-200 dark:border-gold-500/15 text-slate-600 dark:text-slate-400'}`}
                         >📋 BPC/LOAS</button>
                       </div>
                     </div>

@@ -22,6 +22,7 @@ import { buildCaseDigest, detectCaseTypes } from '../Components/caseDigest';
 import { runSecondPassRag, extractRefs } from '../Components/secondPassRag';
 import { buildCrmPayload } from '../Components/crmContext';
 import { summarizeUsage, formatTokens, formatDay } from '../Components/aiUsage';
+import { PERICIA_ACIDENTE_DOCS, periciaAcidenteRespostas, periciaAcidentePostura, periciaAcidenteFoco } from '../Components/periciaAcidente';
 import { shouldReviewPetition, deterministicPetitionChecks, parseReviewAlerts, formatReviewMessage, mergeReviewAlerts, wantsToApplyReview, reviewApplyRequest, buildReviewBase } from '../Components/petitionReview';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -344,6 +345,34 @@ function realisticContext(): string {
     assert.equal((src.match(/if \(!req\.body\.forceRag && !ragContext\) ragContext = ""/g) || []).length, 0, 'a condição antiga (no-op) voltou');
     const novos = src.match(/if \(!req\.body\.forceRag && !isGenerationRequest && !isReportRequest(?:Luana)?\) ragContext = ""/g) || [];
     assert.equal(novos.length, 3, `esperava 3 chats (Michel, Luana, Felix) zerando a base no casual, achei ${novos.length}`);
+  });
+
+  console.log('\nAgenda — orientação de perícia do AUXÍLIO-ACIDENTE');
+  await test('auxílio-acidente: documentos, respostas, postura e foco próprios (sequela permanente + redução da capacidade)', () => {
+    assert.match(PERICIA_ACIDENTE_DOCS, /CAT/);
+    assert.match(PERICIA_ACIDENTE_DOCS, /sequela/);
+    for (const fem of [false, true]) {
+      const pronoun = fem ? 'a senhora' : 'o senhor';
+      const r = periciaAcidenteRespostas({ pronoun, pronoun3: fem ? 'sozinha' : 'sozinho' });
+      assert.match(r, /como, quando e onde o acidente aconteceu/);
+      assert.match(r, /consolidação/);
+      assert.match(r, /antes do acidente/);
+      assert.match(r, /voltou a trabalhar/, 'precisa orientar a dizer a verdade sobre o retorno ao trabalho');
+      assert.ok(r.includes(pronoun), 'concordância de gênero');
+      assert.ok(!/pior dia|Não mencione nenhuma melhora/i.test(r), 'não pode mandar esconder melhora nem exagerar (conflita com a verdade no auxílio-acidente)');
+      const f = periciaAcidenteFoco({ isFem: fem, pronoun });
+      assert.match(f, /Auxílio-Acidente/);
+      assert.match(f, /mesmo que ainda consiga trabalhar/);
+      assert.match(periciaAcidentePostura({ isFem: fem, perito: 'perito' }), fem ? /respeitosa e calma/ : /respeitoso e calmo/);
+    }
+  });
+  await test('Agenda oferece o botão Auxílio-Acidente e o tipo existe em types.ts', () => {
+    const agenda = fs.readFileSync(path.join(root, 'Components', 'Agenda.tsx'), 'utf-8');
+    const types = fs.readFileSync(path.join(root, 'types.ts'), 'utf-8');
+    assert.match(agenda, /benefitType: 'acidente'/);
+    assert.match(agenda, /Auxílio-Acidente<\/button>/);
+    assert.match(agenda, /isAcidente/);
+    assert.match(types, /benefitType\?: 'incapacidade' \| 'bpc' \| 'acidente'/);
   });
 
   console.log('\nOpenRouter desativado (decisão do Michel, 18/11/2026)');
