@@ -67,7 +67,8 @@ import { cacheGet, cacheSet, clearLegacyLocalStorageCache } from '../services/lo
  */
 const CACHE_KEYS = {
     records: 'records_v2',
-    contracts: 'contracts_v2'
+    contracts: 'contracts_v2',
+    global: 'global_system_v1'
 };
 
 // Chaves da tentativa anterior em localStorage — removidas para liberar cota.
@@ -173,12 +174,23 @@ export default function Dashboard({
     (async () => {
       clearLegacyLocalStorageCache(LEGACY_CACHE_KEYS);
 
-      const [cachedRecords, cachedContracts] = await Promise.all([
+      const [cachedRecords, cachedContracts, cachedGlobal] = await Promise.all([
         cacheGet<any[]>(CACHE_KEYS.records),
-        cacheGet<any[]>(CACHE_KEYS.contracts)
+        cacheGet<any[]>(CACHE_KEYS.contracts),
+        cacheGet<any[]>(CACHE_KEYS.global)
       ]);
 
       if (cancelado || networkArrivedRef.current) return; // rede venceu: não regride
+
+      // Agenda, alertas resolvidos, leis do escritório e foco do dia (linhas 7-10 da tabela clients): a Agenda é a primeira tela e
+      // antes ficava vazia até a rede responder.
+      if (Array.isArray(cachedGlobal)) {
+        const g = (id: number) => cachedGlobal.find((d: any) => d?.id === id)?.data;
+        if (g(7)) setAgendaEvents(g(7));
+        if (g(8)) setResolvedAlerts(g(8));
+        if (g(9)) setCustomLaws(g(9));
+        if (g(10)) setDailyFocusState(g(10));
+      }
 
       if (Array.isArray(cachedRecords) && cachedRecords.length > 0) {
         setRecords(cachedRecords.map(rehydrateRecord));
@@ -311,6 +323,8 @@ export default function Dashboard({
         setResolvedAlerts([]);
 
         if (globalData) {
+            networkArrivedRef.current = true;
+            void cacheSet(CACHE_KEYS.global, globalData);
             const agenda = globalData.find(d => d.id === 7)?.data;
             if (agenda) setAgendaEvents(agenda);
             else {

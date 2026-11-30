@@ -430,6 +430,16 @@ function realisticContext(): string {
     assert.ok(!/\.from\('clients_v2'\)\s*\.select\(this\._clientListColumns\)/.test(svc), 'ainda há consulta da lista direto em clients_v2');
   });
 
+  await test('Dashboard guarda e hidrata do cache a Agenda/alertas/leis/foco (linhas 7-10), sem sobrepor dados que vieram da rede', () => {
+    const d = fs.readFileSync(path.join(root, 'Components', 'Dashboard.tsx'), 'utf-8');
+    assert.match(d, /global: 'global_system_v1'/);
+    assert.match(d, /cacheGet<any\[\]>\(CACHE_KEYS\.global\)/);
+    assert.match(d, /void cacheSet\(CACHE_KEYS\.global, globalData\)/);
+    const hid = d.slice(d.indexOf('cachedGlobal)'), d.indexOf('cachedGlobal)') + 600);
+    assert.ok(d.indexOf('if (cancelado || networkArrivedRef.current) return;') < d.indexOf('if (Array.isArray(cachedGlobal))'), 'hidratação precisa vir DEPOIS do teste "rede venceu"');
+    assert.ok(/setAgendaEvents\(g\(7\)\)/.test(hid));
+  });
+
   console.log('\nWhatsApp — número de cliente do exterior');
   await test('toWhatsappDigits: Espanha (+34) não ganha 55; números brasileiros continuam funcionando', () => {
     assert.equal(toWhatsappDigits('+34 604 404 566'), '34604404566', 'com + usa como está');
