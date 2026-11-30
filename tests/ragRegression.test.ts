@@ -23,6 +23,7 @@ import { runSecondPassRag, extractRefs } from '../Components/secondPassRag';
 import { buildCrmPayload } from '../Components/crmContext';
 import { summarizeUsage, formatTokens, formatDay } from '../Components/aiUsage';
 import { PERICIA_ACIDENTE_DOCS, periciaAcidenteRespostas, periciaAcidentePostura, periciaAcidenteFoco } from '../Components/periciaAcidente';
+import { toWhatsappDigits } from '../Components/whatsappNumber';
 import { PERICIA_PCD_DOCS, periciaPcdRespostas, periciaPcdPostura, periciaPcdFoco } from '../Components/periciaPcd';
 import { shouldReviewPetition, deterministicPetitionChecks, parseReviewAlerts, formatReviewMessage, mergeReviewAlerts, wantsToApplyReview, reviewApplyRequest, buildReviewBase } from '../Components/petitionReview';
 
@@ -402,6 +403,28 @@ function realisticContext(): string {
     assert.match(agenda, /Aposentadoria PCD<\/button>/);
     assert.match(agenda, /if \(isSocial && !isPcd\)/);
     assert.match(types, /'acidente' \| 'pcd'/);
+  });
+
+  console.log('\nWhatsApp — número de cliente do exterior');
+  await test('toWhatsappDigits: Espanha (+34) não ganha 55; números brasileiros continuam funcionando', () => {
+    assert.equal(toWhatsappDigits('+34 604 404 566'), '34604404566', 'com + usa como está');
+    assert.equal(toWhatsappDigits('34604404566'), '34604404566', 'caso real: sem +, 3º dígito 6 não é brasileiro');
+    assert.equal(toWhatsappDigits('0034604404566'), '34604404566', '00 = código do país');
+    assert.equal(toWhatsappDigits('(24) 99974-8062'), '5524999748062', 'celular BR sem código ganha 55');
+    assert.equal(toWhatsappDigits('24 3333-4444'), '552433334444', 'fixo BR sem código ganha 55');
+    assert.equal(toWhatsappDigits('+55 24 99974-8062'), '5524999748062');
+    assert.equal(toWhatsappDigits('5524999748062'), '5524999748062', 'BR com 55 não duplica');
+    assert.equal(toWhatsappDigits('+1 415 555 2671'), '14155552671', 'EUA');
+    assert.equal(toWhatsappDigits('+351 912 345 678'), '351912345678', 'Portugal');
+    assert.equal(toWhatsappDigits(''), '');
+    assert.equal(toWhatsappDigits(undefined), '');
+  });
+  await test('nenhum lugar do app prefixa 55 na mão (Agenda, Contratos, Dashboard usam o helper)', () => {
+    for (const f of ['Agenda.tsx', 'ContractModal.tsx', 'Dashboard.tsx']) {
+      const t = fs.readFileSync(path.join(root, 'Components', f), 'utf-8');
+      assert.ok(!/startsWith\('55'\)/.test(t), `${f} ainda prefixa 55 manualmente`);
+      assert.ok(t.includes('toWhatsappDigits'), `${f} não usa toWhatsappDigits`);
+    }
   });
 
   console.log('\nOpenRouter desativado (decisão do Michel, 18/11/2026)');

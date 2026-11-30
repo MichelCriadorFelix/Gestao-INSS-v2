@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { BriefcaseIcon, XMarkIcon, PlusIcon, TrashIcon, BanknotesIcon, CheckIcon, ChevronDownIcon, MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import { ContractRecord, ContractModalProps, PaymentEntry } from '../types';
 import { formatCurrency } from '../utils';
+import { toWhatsappDigits } from './whatsappNumber';
 
 const ContractModal: React.FC<ContractModalProps> = ({ isOpen, onClose, onSave, initialData, clients }) => {
     const [formData, setFormData] = useState<Partial<ContractRecord>>({
@@ -160,10 +161,7 @@ const ContractModal: React.FC<ContractModalProps> = ({ isOpen, onClose, onSave, 
 
     const handleOpenWhatsApp = () => {
         const client = (clients || []).find(c => c.id === formData.clientId);
-        let whatsapp = (client?.whatsapp || '').replace(/\D/g, '');
-        if (whatsapp && !whatsapp.startsWith('55')) {
-            whatsapp = '55' + whatsapp;
-        }
+        const whatsapp = toWhatsappDigits(client?.whatsapp);
         if (!whatsapp) {
             console.warn('Cliente sem WhatsApp cadastrado.');
             const btn = document.createElement('div');

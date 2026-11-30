@@ -16,6 +16,7 @@ import {
 } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { PERICIA_ACIDENTE_DOCS, periciaAcidenteRespostas, periciaAcidentePostura, periciaAcidenteFoco } from './periciaAcidente';
+import { toWhatsappDigits } from './whatsappNumber';
 import { PERICIA_PCD_DOCS, periciaPcdRespostas, periciaPcdPostura, periciaPcdFoco } from './periciaPcd';
 import { 
   ChevronLeftIcon, 
@@ -674,8 +675,8 @@ const Agenda: React.FC<AgendaProps> = ({ events, clients, contracts, user, darkM
                           {event.type === 'perícia' && event.clientId && (() => {
                             const client = clients.find(c => c.id === event.clientId);
                             if (!client?.whatsapp) return null;
-                            const wn = client.whatsapp.replace(/\D/g, '');
-                            const whatsapp = wn.startsWith('55') ? wn : '55' + wn;
+                            const whatsapp = toWhatsappDigits(client.whatsapp);
+                            if (!whatsapp) return null;
                             const msg = getPericiaMsgTemplate(event, client);
                             const encoded = encodeURIComponent(msg);
                             return (
