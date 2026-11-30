@@ -420,6 +420,16 @@ function realisticContext(): string {
     assert.match(types, /'acidente' \| 'pcd'/);
   });
 
+  console.log('\nDesempenho — lista de clientes');
+  await test('lista de clientes lê da visão leve (clients_v2_list) e NÃO baixa petitions/documents inteiros', () => {
+    const svc = fs.readFileSync(path.join(root, 'services', 'supabaseService.ts'), 'utf-8');
+    const colunas = svc.match(/_clientListColumns: '([^']+)'/)?.[1] || '';
+    assert.ok(colunas.includes('petition_count') && colunas.includes('documents'), 'colunas da lista mudaram');
+    assert.ok(!/\bpetitions\b/.test(colunas), 'a lista voltou a baixar petitions inteiras (17 MB)');
+    assert.equal((svc.match(/\.from\('clients_v2_list'\)\s*\.select\(this\._clientListColumns\)/g) || []).length, 2, 'getClients e getClientSummaryById devem usar a visão');
+    assert.ok(!/\.from\('clients_v2'\)\s*\.select\(this\._clientListColumns\)/.test(svc), 'ainda há consulta da lista direto em clients_v2');
+  });
+
   console.log('\nWhatsApp — número de cliente do exterior');
   await test('toWhatsappDigits: Espanha (+34) não ganha 55; números brasileiros continuam funcionando', () => {
     assert.equal(toWhatsappDigits('+34 604 404 566'), '34604404566', 'com + usa como está');

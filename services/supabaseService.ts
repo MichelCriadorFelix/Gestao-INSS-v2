@@ -688,7 +688,7 @@ export const supabaseService = {
 
   // Colunas da LISTA de clientes. Constante para que a busca da lista e a
   // atualização pontual via Realtime usem exatamente o mesmo shape.
-  _clientListColumns: 'id, name, cpf, password, nationality, marital_status, profession, type, der, med_expertise_date, social_expertise_date, extension_date, dcb_date, ninety_days_date, security_mandate_date, address, gender, legal_representative, legal_representative_gender, legal_representative_cpf, legal_representative_marital_status, legal_representative_profession, legal_representative_address, is_daily_attention, is_urgent_attention, is_archived, is_referral, referrer_name, referrer_percentage, total_fee, whatsapp, legal_representative_nationality, narrative_certificates, documents, petitions',
+  _clientListColumns: 'id, name, cpf, password, nationality, marital_status, profession, type, der, med_expertise_date, social_expertise_date, extension_date, dcb_date, ninety_days_date, security_mandate_date, address, gender, legal_representative, legal_representative_gender, legal_representative_cpf, legal_representative_marital_status, legal_representative_profession, legal_representative_address, is_daily_attention, is_urgent_attention, is_archived, is_referral, referrer_name, referrer_percentage, total_fee, whatsapp, legal_representative_nationality, narrative_certificates, documents, petition_count',
 
   // Modo leve: só campos escalares. Usado quando a consulta completa falha
   // (banco sob pressão) — perde as contagens de anexos, mas a lista abre.
@@ -744,7 +744,7 @@ export const supabaseService = {
       totalFee: c.total_fee,
       documents: lightDocs,
       documentCount: docs.length,
-      petitionCount: peps.length,
+      petitionCount: typeof c.petition_count === 'number' ? c.petition_count : peps.length,
       narrativeCertificates: ncs,
       narrativeCertificateCount: ncs.length
     };
@@ -759,8 +759,9 @@ export const supabaseService = {
     if (!supabase) return [];
 
     try {
+      // PERF (30/11/2026): lê da VISÃO leve (441 KB) em vez de clients_v2 inteira (30 MB de documentos e petições só para contar).
       const { data, error } = await supabase
-        .from('clients_v2')
+        .from('clients_v2_list')
         .select(this._clientListColumns);
 
       if (!error && data) {
@@ -793,7 +794,7 @@ export const supabaseService = {
     if (!supabase) return null;
 
     const { data, error } = await supabase
-      .from('clients_v2')
+      .from('clients_v2_list')
       .select(this._clientListColumns)
       .eq('id', id)
       .maybeSingle();
