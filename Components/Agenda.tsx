@@ -344,8 +344,8 @@ const Agenda: React.FC<AgendaProps> = ({ events, clients, contracts, user, darkM
         // Aposentadoria da pessoa com deficiência (LC 142/2013): avaliação biopsicossocial (deficiência de longo prazo, grau e data de início).
         // Psiquiátrica/neurológica/autismo mantêm o texto da condição (crises, dependência) e só ganham o foco do PCD.
         if (diseaseType !== 'psiquiatrica' && diseaseType !== 'neurologica' && diseaseType !== 'autismo') {
-          respostas = periciaPcdRespostas({ pronoun, pronoun3, perito });
-          postura = periciaPcdPostura({ isFem, perito });
+          respostas = periciaPcdRespostas({ pronoun, pronoun3, perito, diseaseType });
+          postura = periciaPcdPostura({ isFem, perito, diseaseType });
         }
         respostas += periciaPcdFoco({ pronoun });
       } else {

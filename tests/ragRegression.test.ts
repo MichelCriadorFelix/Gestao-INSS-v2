@@ -396,6 +396,21 @@ function realisticContext(): string {
       assert.match(periciaPcdPostura({ isFem: fem, perito: 'assistente social' }), /biopsicossocial/);
     }
   });
+  await test('PCD acompanha a condição escolhida: membros superiores fala de mãos (sem escada); ortopédica fala de escada', () => {
+    const base = { pronoun: 'a senhora', pronoun3: 'sozinha', perito: 'perito' };
+    const mmss = periciaPcdRespostas({ ...base, diseaseType: 'membros_superiores' });
+    assert.match(mmss, /abotoar/);
+    assert.match(mmss, /formigamento/);
+    assert.match(mmss, /mão dominante/);
+    assert.ok(!/subir escada|corrimão/.test(mmss), 'texto de membros superiores não pode falar de escada');
+    assert.match(periciaPcdPostura({ isFem: true, perito: 'perito', diseaseType: 'membros_superiores' }), /formigamento/);
+    assert.match(periciaPcdRespostas({ ...base, diseaseType: 'ortopedica' }), /subir escada/);
+    for (const t of ['cardiologica', 'oncologica', 'epilepsia', 'visual', 'outra', 'desconhecida', undefined]) {
+      const r = periciaPcdRespostas({ ...base, diseaseType: t as any });
+      assert.match(r, /longo prazo/);
+      assert.match(r, /não exige incapacidade/);
+    }
+  });
   await test('Agenda oferece o botão Aposentadoria PCD, não usa o texto social do BPC para PCD e o tipo existe', () => {
     const agenda = fs.readFileSync(path.join(root, 'Components', 'Agenda.tsx'), 'utf-8');
     const types = fs.readFileSync(path.join(root, 'types.ts'), 'utf-8');
