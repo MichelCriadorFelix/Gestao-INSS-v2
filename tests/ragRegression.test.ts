@@ -23,6 +23,7 @@ import { runSecondPassRag, extractRefs } from '../Components/secondPassRag';
 import { buildCrmPayload } from '../Components/crmContext';
 import { summarizeUsage, formatTokens, formatDay } from '../Components/aiUsage';
 import { PERICIA_ACIDENTE_DOCS, periciaAcidenteRespostas, periciaAcidentePostura, periciaAcidenteFoco } from '../Components/periciaAcidente';
+import { PERICIA_PCD_DOCS, periciaPcdRespostas, periciaPcdPostura, periciaPcdFoco } from '../Components/periciaPcd';
 import { shouldReviewPetition, deterministicPetitionChecks, parseReviewAlerts, formatReviewMessage, mergeReviewAlerts, wantsToApplyReview, reviewApplyRequest, buildReviewBase } from '../Components/petitionReview';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -373,6 +374,34 @@ function realisticContext(): string {
     assert.match(agenda, /Auxílio-Acidente<\/button>/);
     assert.match(agenda, /isAcidente/);
     assert.match(types, /benefitType\?: 'incapacidade' \| 'bpc' \| 'acidente'/);
+  });
+
+  console.log('\nAgenda — orientação de perícia da APOSENTADORIA PCD (LC 142/2013)');
+  await test('PCD: documentos, respostas, postura e foco próprios (deficiência de longo prazo, grau e data de início; sem renda/BPC)', () => {
+    assert.match(PERICIA_PCD_DOCS, /data de início da deficiência/);
+    assert.match(PERICIA_PCD_DOCS, /evolução/);
+    for (const fem of [false, true]) {
+      const pronoun = fem ? 'a senhora' : 'o senhor';
+      const r = periciaPcdRespostas({ pronoun, pronoun3: fem ? 'sozinha' : 'sozinho', perito: 'perito' });
+      assert.match(r, /longo prazo/);
+      assert.match(r, /atividade por atividade/);
+      assert.match(r, /Se trabalha ou já trabalhou/);
+      assert.match(r, /não exige incapacidade/);
+      assert.ok(!/pior dia|Não mencione nenhuma melhora|renda|Bolsa Família|grupo familiar/i.test(r), 'texto não pode misturar incapacidade nem BPC (renda)');
+      const f = periciaPcdFoco({ pronoun });
+      assert.match(f, /Aposentadoria da Pessoa com Deficiência/);
+      assert.match(f, /grau/);
+      assert.match(f, /desde quando/);
+      assert.match(periciaPcdPostura({ isFem: fem, perito: 'assistente social' }), /biopsicossocial/);
+    }
+  });
+  await test('Agenda oferece o botão Aposentadoria PCD, não usa o texto social do BPC para PCD e o tipo existe', () => {
+    const agenda = fs.readFileSync(path.join(root, 'Components', 'Agenda.tsx'), 'utf-8');
+    const types = fs.readFileSync(path.join(root, 'types.ts'), 'utf-8');
+    assert.match(agenda, /benefitType: 'pcd'/);
+    assert.match(agenda, /Aposentadoria PCD<\/button>/);
+    assert.match(agenda, /if \(isSocial && !isPcd\)/);
+    assert.match(types, /'acidente' \| 'pcd'/);
   });
 
   console.log('\nOpenRouter desativado (decisão do Michel, 18/11/2026)');

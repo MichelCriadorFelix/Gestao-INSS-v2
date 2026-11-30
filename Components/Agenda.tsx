@@ -16,6 +16,7 @@ import {
 } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { PERICIA_ACIDENTE_DOCS, periciaAcidenteRespostas, periciaAcidentePostura, periciaAcidenteFoco } from './periciaAcidente';
+import { PERICIA_PCD_DOCS, periciaPcdRespostas, periciaPcdPostura, periciaPcdFoco } from './periciaPcd';
 import { 
   ChevronLeftIcon, 
   ChevronRightIcon, 
@@ -199,6 +200,7 @@ const Agenda: React.FC<AgendaProps> = ({ events, clients, contracts, user, darkM
     const isFem = gender === 'F';
     const isBpc = benefitType === 'bpc';
     const isAcidente = benefitType === 'acidente';
+    const isPcd = benefitType === 'pcd';
     const isSocial = event.type === 'perícia' && event.description?.toLowerCase().includes('social');
 
     const dateFormatted = event.date
@@ -215,7 +217,7 @@ const Agenda: React.FC<AgendaProps> = ({ events, clients, contracts, user, darkM
     const vestuario = isFem
       ? 'Roupa simples, do dia a dia. *Não use:* maquiagem, unhas postiças, cabelo elaborado, brincos chamativos, cordão, pulseira ou perfume forte.'
       : 'Roupa simples, do dia a dia. *Não use:* cordão, relógio, anel, pulseira ou qualquer acessório.';
-    const tipoEvento = isSocial ? 'Avaliação Social' : 'Perícia Médica';
+    const tipoEvento = isSocial ? (isPcd ? 'Avaliação Funcional (Assistente Social)' : 'Avaliação Social') : 'Perícia Médica';
     const perito = isSocial ? 'assistente social' : 'perito';
 
     let docs = '';
@@ -232,6 +234,8 @@ const Agenda: React.FC<AgendaProps> = ({ events, clients, contracts, user, darkM
         `💡 *Importante:* Bolsa Família e BPC de outro morador *não entram* no cálculo de renda — isso é lei.`;
     } else if (isAcidente) {
       docs = PERICIA_ACIDENTE_DOCS;
+    } else if (isPcd) {
+      docs = PERICIA_PCD_DOCS;
     } else {
       docs = `Organize assim, nessa ordem:\n` +
         `1️⃣ Laudo médico com o CID (diagnóstico) — *esse vem primeiro*\n` +
@@ -245,7 +249,8 @@ const Agenda: React.FC<AgendaProps> = ({ events, clients, contracts, user, darkM
     let postura = '';
     let acomp = '';
 
-    if (isSocial) {
+    // Aposentadoria PCD: a avaliação funcional (assistente social) NÃO é a do BPC (renda/grupo familiar) — usa o texto próprio do PCD abaixo.
+    if (isSocial && !isPcd) {
       respostas = `✅ Fale somente sobre as limitações, dificuldades e dependência de terceiros ${isFem ? 'da senhora' : 'do senhor'}.\n` +
         `✅ Sobre renda: informe somente o que cada morador *efetivamente recebe* todo mês. Não omita, não invente.\n` +
         `⚠️ Se perguntarem com quem mora: informe o nome e grau de parentesco de cada um.\n` +
@@ -334,6 +339,14 @@ const Agenda: React.FC<AgendaProps> = ({ events, clients, contracts, user, darkM
           postura = periciaAcidentePostura({ isFem, perito });
         }
         respostas += periciaAcidenteFoco({ isFem, pronoun });
+      } else if (isPcd) {
+        // Aposentadoria da pessoa com deficiência (LC 142/2013): avaliação biopsicossocial (deficiência de longo prazo, grau e data de início).
+        // Psiquiátrica/neurológica/autismo mantêm o texto da condição (crises, dependência) e só ganham o foco do PCD.
+        if (diseaseType !== 'psiquiatrica' && diseaseType !== 'neurologica' && diseaseType !== 'autismo') {
+          respostas = periciaPcdRespostas({ pronoun, pronoun3, perito });
+          postura = periciaPcdPostura({ isFem, perito });
+        }
+        respostas += periciaPcdFoco({ pronoun });
       } else {
         respostas += `\n\n🎯 *FOCO DO BENEFÍCIO (Incapacidade):* O objetivo principal aqui é provar a sua *incapacidade para o trabalho*. O perito precisa entender exatamente como a sua doença te impede de exercer a sua profissão ou qualquer outra atividade laboral.`;
       }
@@ -846,6 +859,10 @@ const Agenda: React.FC<AgendaProps> = ({ events, clients, contracts, user, darkM
                           onClick={() => setFormData({ ...formData, benefitType: 'acidente' })}
                           className={`flex-1 min-w-[110px] py-2 rounded-lg text-sm font-bold border transition ${formData.benefitType === 'acidente' ? 'bg-teal-600 text-white border-teal-600' : 'bg-white dark:bg-bordeaux-900/40 border-slate-200 dark:border-gold-500/15 text-slate-600 dark:text-slate-400'}`}
                         >🩹 Auxílio-Acidente</button>
+                        <button type="button"
+                          onClick={() => setFormData({ ...formData, benefitType: 'pcd' })}
+                          className={`flex-1 min-w-[110px] py-2 rounded-lg text-sm font-bold border transition ${formData.benefitType === 'pcd' ? 'bg-sky-600 text-white border-sky-600' : 'bg-white dark:bg-bordeaux-900/40 border-slate-200 dark:border-gold-500/15 text-slate-600 dark:text-slate-400'}`}
+                        >♿ Aposentadoria PCD</button>
                         <button type="button"
                           onClick={() => setFormData({ ...formData, benefitType: 'bpc' })}
                           className={`flex-1 min-w-[110px] py-2 rounded-lg text-sm font-bold border transition ${formData.benefitType === 'bpc' ? 'bg-amber-500 text-white border-amber-500' : 'bg-white dark:bg-bordeaux-900/40 border-slate-200 dark:border-gold-500/15 text-slate-600 dark:text-slate-400'}`}

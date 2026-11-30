@@ -26,7 +26,7 @@ export interface AgendaEvent {
   isVirtual?: boolean;
   gender?: 'M' | 'F';
   extraInstructions?: string;
-  benefitType?: 'incapacidade' | 'bpc' | 'acidente';
+  benefitType?: 'incapacidade' | 'bpc' | 'acidente' | 'pcd';
   diseaseType?: 'ortopedica' | 'membros_superiores' | 'psiquiatrica' | 'autismo' | 'neurologica' | 'cardiologica' | 'oncologica' | 'epilepsia' | 'visual' | 'outra';
 }
 
