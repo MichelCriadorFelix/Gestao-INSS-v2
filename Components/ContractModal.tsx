@@ -5,6 +5,7 @@ import { BriefcaseIcon, XMarkIcon, PlusIcon, TrashIcon, BanknotesIcon, CheckIcon
 import { ContractRecord, ContractModalProps, PaymentEntry } from '../types';
 import { formatCurrency } from '../utils';
 import { toWhatsappDigits } from './whatsappNumber';
+import { LazyDateInput } from './LazyDateInput';
 
 const ContractModal: React.FC<ContractModalProps> = ({ isOpen, onClose, onSave, initialData, clients }) => {
     const [formData, setFormData] = useState<Partial<ContractRecord>>({
@@ -417,7 +418,7 @@ const ContractModal: React.FC<ContractModalProps> = ({ isOpen, onClose, onSave, 
                      {formData.status === 'Concluído' && (
                      <div>
                          <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase mb-1.5">Data de Conclusão</label>
-                         <input type="date" name="concludedAt" value={formData.concludedAt || ''} onChange={handleChange} className="w-full px-4 py-2.5 bg-white dark:bg-bordeaux-900/40 border border-slate-300 dark:border-gold-500/15 rounded-xl focus:ring-2 focus:ring-primary-500 outline-none dark:text-white" />
+                         <LazyDateInput name="concludedAt" value={formData.concludedAt || ''} onCommit={(v) => setFormData(prev => ({ ...prev, concludedAt: v }))} className="w-full px-4 py-2.5 bg-white dark:bg-bordeaux-900/40 border border-slate-300 dark:border-gold-500/15 rounded-xl focus:ring-2 focus:ring-primary-500 outline-none dark:text-white" />
                      </div>
                      )}
                      <div>
@@ -490,12 +491,7 @@ const ContractModal: React.FC<ContractModalProps> = ({ isOpen, onClose, onSave, 
                              <div className="flex items-end gap-3">
                                  <div className="flex-1">
                                      <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 uppercase mb-1.5">Data do 1º Pagamento</label>
-                                     <input
-                                         type="date"
-                                         value={firstInstallmentDate}
-                                         onChange={(e) => setFirstInstallmentDate(e.target.value)}
-                                         className="w-full px-3 py-2 bg-white dark:bg-bordeaux-900/40 border border-slate-300 dark:border-gold-500/15 rounded-lg text-sm dark:text-white outline-none focus:ring-2 focus:ring-indigo-500"
-                                     />
+                                     <LazyDateInput value={firstInstallmentDate} onCommit={(v) => setFirstInstallmentDate(v)} className="w-full px-3 py-2 bg-white dark:bg-bordeaux-900/40 border border-slate-300 dark:border-gold-500/15 rounded-lg text-sm dark:text-white outline-none focus:ring-2 focus:ring-indigo-500" />
                                  </div>
                                  <button
                                      type="button"
@@ -533,7 +529,7 @@ const ContractModal: React.FC<ContractModalProps> = ({ isOpen, onClose, onSave, 
                             </div>
                             <div className="flex-1">
                                 <label className="block text-[10px] font-bold text-slate-500 uppercase mb-1">Data Vencimento</label>
-                                <input type="date" value={newPaymentDueDate} onChange={e => setNewPaymentDueDate(e.target.value)} className="w-full px-3 py-2 bg-white dark:bg-bordeaux-950/60 border border-slate-300 dark:border-slate-600 rounded-lg text-sm" />
+                                <LazyDateInput value={newPaymentDueDate} onCommit={(v) => setNewPaymentDueDate(v)} className="w-full px-3 py-2 bg-white dark:bg-bordeaux-950/60 border border-slate-300 dark:border-slate-600 rounded-lg text-sm" />
                             </div>
                             <button type="button" onClick={handleAddPayment} className="px-4 py-2 bg-green-600 text-white rounded-lg text-sm font-bold hover:bg-green-700 transition">
                                 <PlusIcon className="h-5 w-5" />
@@ -560,11 +556,8 @@ const ContractModal: React.FC<ContractModalProps> = ({ isOpen, onClose, onSave, 
                                                     step="0.01"
                                                     min="0"
                                                 />
-                                                <input 
-                                                    type="date" 
-                                                    value={p.dueDate || p.date || new Date().toISOString().split('T')[0]} 
-                                                    onChange={(e) => {
-                                                        const updatedPayments = formData.payments!.map(pay => pay.id === p.id ? {...pay, dueDate: e.target.value, date: e.target.value} : pay);
+                                                <LazyDateInput value={p.dueDate || p.date || new Date().toISOString().split('T')[0]} onCommit={(v) => {
+                                                        const updatedPayments = formData.payments!.map(pay => pay.id === p.id ? {...pay, dueDate: v, date: v} : pay);
                                                         setFormData(prev => ({...prev, payments: updatedPayments}));
                                                     }}
                                                     className="text-[10px] text-slate-500 uppercase bg-transparent border-none p-0 focus:ring-0"

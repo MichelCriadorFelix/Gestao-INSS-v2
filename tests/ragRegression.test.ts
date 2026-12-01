@@ -24,6 +24,7 @@ import { buildCrmPayload } from '../Components/crmContext';
 import { summarizeUsage, formatTokens, formatDay } from '../Components/aiUsage';
 import { PERICIA_ACIDENTE_DOCS, periciaAcidenteRespostas, periciaAcidentePostura, periciaAcidenteFoco } from '../Components/periciaAcidente';
 import { toWhatsappDigits } from '../Components/whatsappNumber';
+import { isCommittableDate } from '../Components/LazyDateInput';
 import { PERICIA_PCD_DOCS, periciaPcdRespostas, periciaPcdPostura, periciaPcdFoco } from '../Components/periciaPcd';
 import { shouldReviewPetition, deterministicPetitionChecks, parseReviewAlerts, formatReviewMessage, mergeReviewAlerts, wantsToApplyReview, reviewApplyRequest, buildReviewBase } from '../Components/petitionReview';
 
@@ -438,6 +439,15 @@ function realisticContext(): string {
     const hid = d.slice(d.indexOf('cachedGlobal)'), d.indexOf('cachedGlobal)') + 600);
     assert.ok(d.indexOf('if (cancelado || networkArrivedRef.current) return;') < d.indexOf('if (Array.isArray(cachedGlobal))'), 'hidratação precisa vir DEPOIS do teste "rede venceu"');
     assert.ok(/setAgendaEvents\(g\(7\)\)/.test(hid));
+  });
+
+  console.log('\nCampos de data (Contratos)');
+  await test('data só é gravada quando COMPLETA (digitar 2027 não pode voltar para 2026) e o modal não usa mais type="date" cru', () => {
+    for (const ok of ['2027-02-01', '2026-12-31', '1990-05-17']) assert.equal(isCommittableDate(ok), true, ok);
+    for (const ruim of ['', '0002-02-01', '0020-02-01', '0202-02-01', '2027-2-1', '2027-02', 'abc']) assert.equal(isCommittableDate(ruim), false, ruim || '(vazio)');
+    const m = fs.readFileSync(path.join(root, 'Components', 'ContractModal.tsx'), 'utf-8');
+    assert.ok(!/type="date"/.test(m), 'ContractModal voltou a usar <input type="date"> cru');
+    assert.ok((m.match(/<LazyDateInput/g) || []).length >= 4, 'esperava os 4 campos de data com LazyDateInput');
   });
 
   console.log('\nWhatsApp — número de cliente do exterior');
