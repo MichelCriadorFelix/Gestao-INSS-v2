@@ -4672,6 +4672,263 @@ app.post("/api/peca/review", async (req, res) => {
   }
 });
 
+// ==== ANDAMENTOS TRAMITACAO: HELPERS INICIO ====
+// ANDAMENTO PROCESSUAL → MENSAGEM DE WHATSAPP (10/12/2026, pedido do Michel).
+// Fonte: API do Tramitação Inteligente (plano Diamante do escritório inclui API sem custo extra). O token fica SÓ na
+// variável de ambiente TRAMITACAO_API_TOKEN da Vercel — nunca vai ao navegador. A chave do Tramitação tem acesso TOTAL
+// ao escritório (não existe "somente leitura"), por isso este código faz APENAS requisições GET.
+// O DataJud (CNJ) foi descartado: a chave pública foi invalidada sem aviso em 10/12/2026 e só traz o nome do movimento.
+const ANDAMENTO_STOPWORDS = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+
+function normalizeNameText(s: string): string {
+  return String(s || '')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function nameTokens(s: string): string[] {
+  return normalizeNameText(s).split(' ').filter(t => t.length >= 2 && !ANDAMENTO_STOPWORDS.has(t));
+}
+
+/** Número CNJ (com ou sem máscara) citado na mensagem; devolve só os 20 dígitos. */
+function extractCnjNumber(message: string): string | null {
+  const m = String(message || '').match(/\b(\d{7})-?(\d{2})\.?(\d{4})\.?(\d)\.?(\d{2})\.?(\d{4})\b/);
+  return m ? m.slice(1).join('') : null;
+}
+
+type AndamentoClient = { id: string; name: string; cpf?: string | null; whatsapp?: string | null };
+
+/**
+ * Acha o cliente citado numa frase livre ("andamento do processo da Joana").
+ * Regra: o PRIMEIRO nome do cliente precisa aparecer na mensagem; a pontuação é quantos nomes/sobrenomes aparecem.
+ * Empate no topo = ambíguo (o app pergunta qual). CPF na mensagem resolve direto.
+ */
+function findClientByMessage(message: string, clients: AndamentoClient[]):
+  { kind: 'match'; client: AndamentoClient } | { kind: 'ambiguous'; options: string[] } | { kind: 'none' } {
+  const cpfDigits = (String(message || '').match(/\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/) || [''])[0].replace(/\D/g, '');
+  if (cpfDigits.length === 11) {
+    const byCpf = clients.find(c => String(c.cpf || '').replace(/\D/g, '') === cpfDigits);
+    if (byCpf) return { kind: 'match', client: byCpf };
+  }
+  const msgTokens = new Set(nameTokens(message));
+  const msgNorm = ' ' + normalizeNameText(message) + ' ';
+  let best = 0;
+  let top: AndamentoClient[] = [];
+  for (const c of clients) {
+    const toks = nameTokens(c.name);
+    if (toks.length === 0 || !msgTokens.has(toks[0])) continue;
+    let score = toks.filter(t => msgTokens.has(t)).length;
+    if (msgNorm.includes(' ' + normalizeNameText(c.name) + ' ')) score += 10; // nome completo escrito
+    if (score > best) { best = score; top = [c]; }
+    else if (score === best) top.push(c);
+  }
+  if (top.length === 0) return { kind: 'none' };
+  // Mesma pessoa cadastrada duas vezes (mesmo CPF) não é ambiguidade.
+  const distinct = top.filter((c, i) => {
+    const cpf = String(c.cpf || '').replace(/\D/g, '');
+    return !cpf || top.findIndex(o => String(o.cpf || '').replace(/\D/g, '') === cpf) === i;
+  });
+  if (distinct.length === 1) return { kind: 'match', client: distinct[0] };
+  return { kind: 'ambiguous', options: distinct.slice(0, 8).map(c => c.name) };
+}
+
+function stripMovementHtml(s: string): string {
+  return String(s || '').replace(/<br\s*\/?>/gi, ' | ').replace(/<[^>]+>/g, '').replace(/\s*\|\s*(\|\s*)+/g, ' | ').replace(/\s+/g, ' ').trim();
+}
+
+function formatMovementDate(iso: string | null | undefined): string {
+  if (!iso) return 's/ data';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+/** Texto compacto dos processos + andamentos que vai ao modelo (sem dados sensíveis do cadastro). */
+function formatLawsuitsForPrompt(items: { lawsuit: any; movements: any[] }[]): string {
+  return items.map(({ lawsuit, movements }) => {
+    const head = `PROCESSO ${lawsuit?.number || '?'} | tribunal: ${String(lawsuit?.court || '?').toUpperCase()} | assunto: ${lawsuit?.title || '?'} | situação no cadastro: ${lawsuit?.status || '?'}`;
+    const lines = (movements || []).map(m =>
+      `- ${formatMovementDate(m?.data_hora)} | ${m?.tipo_nome || ''} | ${stripMovementHtml(m?.descricao || '')}${m?.grau && m.grau !== '1º grau' ? ` (${m.grau})` : ''}`);
+    return `${head}\n${lines.length ? lines.join('\n') : '- (nenhuma movimentação importada ainda)'}`;
+  }).join('\n\n');
+}
+// ==== ANDAMENTOS TRAMITACAO: HELPERS FIM ====
+
+const ANDAMENTO_CLIENT_PROMPT = `Você é a secretária jurídica do escritório Felix & Castro Advocacia (Direito Previdenciário).
+Recebe os andamentos REAIS de processos de um cliente, importados do tribunal, e escreve:
+(1) um resumo técnico curto para o advogado; (2) uma mensagem de WhatsApp para o CLIENTE.
+
+REGRAS DA MENSAGEM AO CLIENTE (campo "mensagem_cliente"):
+- Clara, objetiva e em linguagem simples, para quem não conhece termos jurídicos. Comece com "Olá, <primeiro nome>!".
+- De 3 a 7 frases curtas. Diga O QUE aconteceu de mais recente e relevante e O QUE vem agora.
+- Use SOMENTE os andamentos fornecidos. NUNCA invente datas, horários, locais, valores, nomes ou resultados.
+- Traduza o jargão: "conclusos" = o processo está com o juiz para análise; "juntada" = um documento foi anexado ao processo;
+  "intimação expedida/certificada" = a Justiça enviou um aviso oficial ao escritório/às partes; "citação do INSS" = o INSS foi
+  chamado oficialmente para responder; "remessa ao CEJUSC/centro de conciliação" = o processo foi para o setor de conciliação,
+  onde o INSS pode apresentar proposta de acordo; "redistribuído" = mudou de vara/setor (não é problema);
+  "publicado/disponibilizado no DJEN" = aviso oficial publicado no Diário da Justiça (não detalhe isso ao cliente).
+- PERÍCIA marcada: informe data, horário, endereço completo e nome do perito exatamente como no andamento, e oriente:
+  chegar com 30 minutos de antecedência, levar documento oficial com foto e TODOS os laudos, exames, receitas e
+  atestados médicos. Peça para confirmar o recebimento da mensagem.
+- AUDIÊNCIA marcada: data, horário e local/link exatamente como no andamento; diga que o escritório vai orientar antes.
+- SENTENÇA, DECISÃO ou ACÓRDÃO cujo conteúdo NÃO está escrito no andamento: diga apenas que saiu uma decisão e que o
+  escritório está analisando e retorna em breve. NUNCA diga se ganhou ou perdeu sem o texto dizer.
+- Se o andamento mais recente tiver mais de 60 dias, explique que o processo aguarda a próxima etapa da Justiça, o que é normal.
+- Se houver mais de um processo, fale de cada um em uma frase, identificando pelo assunto ("seu processo de aposentadoria").
+- Não prometa resultado nem prazo. Não cite leis. Não mencione números de evento, siglas internas, nomes de servidores.
+- No máximo um emoji. Termine com: "Qualquer dúvida, estamos à disposição.\\nEquipe Felix & Castro Advocacia".
+
+REGRAS DO RESUMO AO ADVOGADO (campo "resumo_advogado"):
+- 2 a 5 linhas iniciadas por "- ", técnicas, com as datas dos andamentos mais relevantes de cada processo.
+- Se houver intimação/prazo/ato que exija providência do escritório, comece a linha com "ATENÇÃO:" (não calcule prazos).
+
+Responda APENAS com JSON válido: {"resumo_advogado": "...", "mensagem_cliente": "...", "precisa_atencao": true|false}`;
+
+const TRAMITACAO_API_BASE = 'https://planilha.tramitacaointeligente.com.br/api/v1';
+
+async function tramitacaoGet(pathAndQuery: string): Promise<any> {
+  const token = process.env.TRAMITACAO_API_TOKEN;
+  if (!token) throw Object.assign(new Error('TRAMITACAO_API_TOKEN não configurado na Vercel.'), { code: 'sem_token' });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20_000);
+  try {
+    const r = await fetch(`${TRAMITACAO_API_BASE}${pathAndQuery}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token.trim()}`, Accept: 'application/json' },
+      signal: ctrl.signal,
+    });
+    const text = await r.text();
+    let body: any = null;
+    try { body = text ? JSON.parse(text) : null; } catch { body = { raw: text.slice(0, 300) }; }
+    if (!r.ok) {
+      const msg = body?.message || body?.error || `HTTP ${r.status}`;
+      throw Object.assign(new Error(`Tramitação respondeu ${r.status}: ${msg}`), { code: `http_${r.status}` });
+    }
+    return body;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.post("/api/processo/andamento", async (req, res) => {
+  const __t0 = Date.now();
+  try {
+    const message = String(req.body?.message || '').slice(0, 2000);
+    if (!message.trim()) return res.status(400).json({ status: 'erro', error: 'Mensagem vazia.' });
+    if (!process.env.TRAMITACAO_API_TOKEN) {
+      return res.json({ status: 'sem_token', error: 'A chave do Tramitação (TRAMITACAO_API_TOKEN) não está configurada na Vercel.' });
+    }
+
+    const { data: appClients, error: clientsErr } = await supabaseAdmin
+      .from('clients_v2').select('id,name,cpf,whatsapp').limit(5000);
+    if (clientsErr) console.warn('[ANDAMENTO] Falha ao ler clientes do app:', clientsErr.message);
+    const clients: AndamentoClient[] = (appClients || []) as any;
+
+    let appClient: AndamentoClient | null = null;
+    let tramCustomer: any = null;
+    let lawsuits: any[] = [];
+
+    const cnj = extractCnjNumber(message);
+    if (cnj) {
+      const r = await tramitacaoGet(`/processos?number=${cnj}`);
+      lawsuits = r?.lawsuits || [];
+      if (lawsuits.length === 0) return res.json({ status: 'processo_nao_encontrado', numero: cnj });
+      const mainName = lawsuits[0]?.customers?.[0]?.name;
+      if (mainName) {
+        const norm = normalizeNameText(mainName);
+        appClient = clients.find(c => normalizeNameText(c.name) === norm) || null;
+      }
+      const custId = lawsuits[0]?.customers?.[0]?.id;
+      if (custId) { try { tramCustomer = await tramitacaoGet(`/clientes/${custId}`); tramCustomer = tramCustomer?.customer || tramCustomer; } catch { /* telefone é opcional */ } }
+    } else {
+      const found = findClientByMessage(message, clients);
+      if (found.kind === 'none') return res.json({ status: 'cliente_nao_encontrado' });
+      if (found.kind === 'ambiguous') return res.json({ status: 'ambiguo', opcoes: found.options });
+      appClient = found.client;
+      const cpf = String(appClient.cpf || '').replace(/\D/g, '');
+      if (cpf.length !== 11 && cpf.length !== 14) return res.json({ status: 'sem_cpf', cliente: { nome: appClient.name } });
+      const cr = await tramitacaoGet(`/clientes?cpf_cnpj=${cpf}`);
+      tramCustomer = (cr?.customers || [])[0] || null;
+      if (!tramCustomer) return res.json({ status: 'nao_no_tramitacao', cliente: { nome: appClient.name } });
+      const lr = await tramitacaoGet(`/processos?customer_id=${tramCustomer.id}&per_page=50`);
+      lawsuits = lr?.lawsuits || [];
+    }
+
+    const judicial = lawsuits
+      .filter(l => l?.kind === 'judicial')
+      .sort((a, b) => (a.status === 'ativo' ? 0 : 1) - (b.status === 'ativo' ? 0 : 1)
+        || String(b.latest_publication_date || b.updated_at || '').localeCompare(String(a.latest_publication_date || a.updated_at || '')))
+      .slice(0, 3);
+    const clientName = appClient?.name || tramCustomer?.name || lawsuits[0]?.customers?.[0]?.name || '';
+    if (judicial.length === 0) {
+      return res.json({ status: 'sem_processo_judicial', cliente: { nome: clientName }, administrativos: lawsuits.filter(l => l?.kind === 'administrativo').length });
+    }
+
+    const withMovements = await Promise.all(judicial.map(async (lawsuit) => {
+      try {
+        const mr = await tramitacaoGet(`/processos/${lawsuit.id}/movimentacoes?per_page=15`);
+        return { lawsuit, movements: mr?.movements || [] };
+      } catch (e: any) {
+        console.warn(`[ANDAMENTO] Falha nas movimentações do processo ${lawsuit.number}:`, e?.message);
+        return { lawsuit, movements: [] };
+      }
+    }));
+    const totalMov = withMovements.reduce((n, x) => n + x.movements.length, 0);
+    const processos = withMovements.map(({ lawsuit, movements }) => ({
+      numero: lawsuit.number, tribunal: String(lawsuit.court || '').toUpperCase(), titulo: lawsuit.title || '',
+      ultimoAndamento: movements[0] ? `${formatMovementDate(movements[0].data_hora)} — ${stripMovementHtml(movements[0].descricao || movements[0].tipo_nome || '')}` : null,
+    }));
+    const whatsapp = appClient?.whatsapp || tramCustomer?.phone_mobile || '';
+    if (totalMov === 0) {
+      return res.json({ status: 'sem_movimentacoes', cliente: { nome: clientName, whatsapp }, processos });
+    }
+
+    const hoje = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+    const input = `[DATA DE HOJE] ${hoje}\n[CLIENTE] ${clientName}\n\n[PROCESSOS E ANDAMENTOS — mais recentes primeiro]\n${formatLawsuitsForPrompt(withMovements)}`;
+    console.log(`[ANDAMENTO] Cliente "${clientName}" | ${judicial.length} processo(s) | ${totalMov} movimentações | ${input.length} chars`);
+
+    const resp: any = await Promise.race([
+      callGemini({
+        usageKind: 'andamento',
+        model: DEFAULT_GEMINI_MODEL,
+        contents: { role: "user", parts: [{ text: input }] },
+        config: {
+          systemInstruction: ANDAMENTO_CLIENT_PROMPT,
+          responseMimeType: "application/json",
+          thinkingConfig: { thinkingLevel: 'low' },
+          maxOutputTokens: 4000,
+        },
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('A redação da mensagem demorou demais (timeout de 2 min).')), 120_000)),
+    ]);
+    let raw = String(resp?.text || '').trim();
+    if (raw.startsWith('```')) raw = raw.replace(/^```(?:json)?/, '').replace(/```$/, '').trim();
+    let parsed: any = {};
+    try { parsed = JSON.parse(raw); } catch {
+      const s = raw.indexOf('{'); const e = raw.lastIndexOf('}');
+      if (s > -1 && e > s) { try { parsed = JSON.parse(raw.substring(s, e + 1)); } catch { parsed = {}; } }
+    }
+    const mensagem = String(parsed?.mensagem_cliente || '').trim();
+    if (!mensagem) throw new Error('A IA não devolveu a mensagem ao cliente.');
+
+    console.log(`[ANDAMENTO] Concluído em ${Math.round((Date.now() - __t0) / 1000)}s.`);
+    return res.json({
+      status: 'ok',
+      cliente: { nome: clientName, whatsapp },
+      processos,
+      resumo: String(parsed?.resumo_advogado || '').trim(),
+      mensagem,
+      precisaAtencao: !!parsed?.precisa_atencao,
+    });
+  } catch (err: any) {
+    console.error('[ANDAMENTO] Falha:', err?.message || err);
+    return res.status(500).json({ status: 'erro', error: err?.message || 'Falha ao consultar o andamento.' });
+  }
+});
+
 app.post("/api/rag/plan", async (req, res) => {
   try {
     const { caseContext, areas, dbConfig, personaId, reusePlan } = req.body;

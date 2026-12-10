@@ -24,6 +24,7 @@ import { buildCrmPayload } from '../Components/crmContext';
 import { summarizeUsage, formatTokens, formatDay } from '../Components/aiUsage';
 import { PERICIA_ACIDENTE_DOCS, periciaAcidenteRespostas, periciaAcidentePostura, periciaAcidenteFoco } from '../Components/periciaAcidente';
 import { toWhatsappDigits } from '../Components/whatsappNumber';
+import { isProcessStatusRequest, buildWhatsappLink, formatProcessStatusContent } from '../Components/processStatus';
 import { isCommittableDate } from '../Components/LazyDateInput';
 import { PERICIA_PCD_DOCS, periciaPcdRespostas, periciaPcdPostura, periciaPcdFoco } from '../Components/periciaPcd';
 import { shouldReviewPetition, deterministicPetitionChecks, parseReviewAlerts, formatReviewMessage, mergeReviewAlerts, wantsToApplyReview, reviewApplyRequest, buildReviewBase } from '../Components/petitionReview';
@@ -695,6 +696,66 @@ function realisticContext(): string {
     assert.match(formatReviewMessage([], { ia: 'ok' }), /Nenhum alerta/);
     assert.match(formatReviewMessage([], { ia: 'falhou' }), /revisor de IA não respondeu/);
     assert.ok(!shouldReviewPetition(msg) && !/^\s*(?:#+\s*)?(?:AO\s+JU[ÍI]ZO|EXCELENT[ÍI]SSIM)/i.test(msg), 'a mensagem de revisão não pode ser confundida com uma peça');
+  });
+
+  console.log('\nAndamento processual (Tramitação → mensagem de WhatsApp):');
+  const andamento = await loadFromIndex(
+    between('// ==== ANDAMENTOS TRAMITACAO: HELPERS INICIO ====', '// ==== ANDAMENTOS TRAMITACAO: HELPERS FIM ===='),
+    ['findClientByMessage', 'extractCnjNumber', 'stripMovementHtml', 'formatLawsuitsForPrompt', 'normalizeNameText'],
+  );
+  await test('reconhece o pedido de andamento e não confunde com trabalho jurídico', () => {
+    for (const ok of ['andamento do processo da Joana', 'Qual o andamento processual do Renato?', 'o processo do Paulo andou?',
+      'como está o processo da Joana Pereira?', 'novidades no processo 5000002-22.2026.4.02.5110', 'me traz a movimentação do processo do Renato']) {
+      assert.equal(isProcessStatusRequest(ok), true, ok);
+    }
+    for (const no of ['gerar relatório do processo da Joana', 'redigir petição de recurso no processo do Renato', 'o que diz a Súmula 47?',
+      'bom dia', 'faça a réplica do processo 5000002-22.2026.4.02.5110', 'qual a agenda de hoje?',
+      'gere um relatório do andamento do processo da Joana', 'redija a petição informando a situação do processo do Renato']) {
+      assert.equal(isProcessStatusRequest(no), false, no);
+    }
+    assert.equal(isProcessStatusRequest('andamento do processo da Joana', true), false, 'com imagem anexada segue o chat normal');
+  });
+  await test('acha o cliente pelo nome na frase; empate vira pergunta; CPF e duplicado resolvem', () => {
+    const clients = [
+      { id: '1', name: 'JOANA PEREIRA LIMA', cpf: '123.456.789-09', whatsapp: '21999990000' },
+      { id: '2', name: 'RENATO ALVES DA SILVA', cpf: '987.654.321-00', whatsapp: '' },
+      { id: '3', name: 'Maria José da Silva', cpf: '111.111.111-11' },
+      { id: '4', name: 'Maria Aparecida Souza', cpf: '222.222.222-22' },
+      { id: '5', name: 'Renato Alves da Silva', cpf: '98765432100' },
+    ];
+    const g = andamento.findClientByMessage('andamento do processo da Joana', clients);
+    assert.equal(g.kind, 'match'); assert.equal(g.client.id, '1');
+    assert.equal(andamento.findClientByMessage('andamento do processo do Renato', clients).kind, 'match', 'mesmo CPF cadastrado 2x não é ambiguidade');
+    const m = andamento.findClientByMessage('andamento do processo da Maria', clients);
+    assert.equal(m.kind, 'ambiguous'); assert.equal(m.options.length, 2);
+    const ms = andamento.findClientByMessage('andamento do processo da Maria Aparecida', clients);
+    assert.equal(ms.kind, 'match'); assert.equal(ms.client.id, '4');
+    const cpf = andamento.findClientByMessage('andamento do cliente 222.222.222-22', clients);
+    assert.equal(cpf.kind, 'match'); assert.equal(cpf.client.id, '4');
+    assert.equal(andamento.findClientByMessage('andamento do processo do Zé', clients).kind, 'none');
+    assert.equal(andamento.findClientByMessage('andamento do processo da joANA', clients).kind, 'match', 'maiúsculas/acentos não importam');
+  });
+  await test('número CNJ com e sem máscara; HTML do andamento vira texto', () => {
+    assert.equal(andamento.extractCnjNumber('processo 5000001-11.2026.4.02.5101 andou?'), '50000011120264025101');
+    assert.equal(andamento.extractCnjNumber('processo 60000033320264063816'), '60000033320264063816');
+    assert.equal(andamento.extractCnjNumber('andamento da Joana'), null);
+    assert.equal(andamento.stripMovementHtml('Perícia designada - <br/>Periciado: RENATO <br/> Data: 28/01/2027 às 10:30.'), 'Perícia designada - | Periciado: RENATO | Data: 28/01/2027 às 10:30.');
+    const txt = andamento.formatLawsuitsForPrompt([{ lawsuit: { number: '5000001-11.2026.4.02.5101', court: 'trf2', title: 'Urbano (art. 60)', status: 'ativo' },
+      movements: [{ data_hora: '2026-12-05T01:37:56.000-03:00', tipo_nome: 'Determinada/Designada', descricao: 'Perícia designada - <br/> Data: 28/01/2027 às 10:30.', grau: '1º grau' }] }]);
+    assert.match(txt, /PROCESSO 5000001-11\.2026\.4\.02\.5101 \| tribunal: TRF2/);
+    assert.match(txt, /05\/12\/2026.*Perícia designada - \| Data: 28\/01\/2027 às 10:30\./);
+    assert.ok(!/<br/i.test(txt));
+  });
+  await test('link do WhatsApp usa a regra internacional; texto do chat cobre os casos sem mensagem', () => {
+    const link = buildWhatsappLink('21 99999-0000', 'Olá, Renato! Perícia em 28/01/2027.');
+    assert.equal(link, 'https://wa.me/5521999990000?text=' + encodeURIComponent('Olá, Renato! Perícia em 28/01/2027.'));
+    assert.equal(buildWhatsappLink('+34 604 404 566', 'oi'), 'https://wa.me/34604404566?text=oi');
+    assert.equal(buildWhatsappLink('', 'oi'), null);
+    const ok = formatProcessStatusContent({ status: 'ok', cliente: { nome: 'Renato' }, processos: [{ numero: 'X', tribunal: 'TRF2', titulo: 'Urbano', ultimoAndamento: 'a' }], resumo: '- r', mensagem: 'linha 1\nlinha 2', precisaAtencao: true });
+    assert.match(ok, /> linha 1\n> linha 2/); assert.match(ok, /providência/);
+    assert.match(formatProcessStatusContent({ status: 'ambiguo', opcoes: ['Maria A', 'Maria B'] }), /- Maria A\n- Maria B/);
+    assert.match(formatProcessStatusContent({ status: 'sem_movimentacoes', cliente: { nome: 'X' }, processos: [] }), /Não gerei mensagem/);
+    assert.match(formatProcessStatusContent({ status: 'erro', error: 'timeout' }), /timeout/);
   });
 
   console.log(`\n${passed} passaram, ${failed} falharam.`);

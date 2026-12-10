@@ -50,6 +50,7 @@ import { buildCaseDigest, detectCaseTypes } from './caseDigest';
 import { runSecondPassRag } from './secondPassRag';
 import { shouldReviewPetition, deterministicPetitionChecks, parseReviewAlerts, formatReviewMessage, mergeReviewAlerts, reviewApplyRequest, buildReviewBase } from './petitionReview';
 import { buildCrmPayload } from './crmContext';
+import { isProcessStatusRequest, formatProcessStatusContent, buildWhatsappLink, ProcessStatusResponse } from './processStatus';
 import { AiMemoryModal } from './AiMemoryModal';
 import { LegalBaseArtifactModal } from './LegalBaseArtifactModal';
 import { PersonaConfig } from './personaConfig';
@@ -87,6 +88,8 @@ interface Message {
   artifactType?: ArtifactTypeKey;
   /** Mensagem da revisão automática da peça: aparece no chat, mas NÃO vai para o histórico/planner do modelo. */
   isReview?: boolean;
+  /** Consulta de andamento processual: mensagem pronta para o cliente (cartão com botão do WhatsApp). */
+  whatsappDraft?: { text: string; url: string | null; clientName?: string };
 }
 
 export interface LegalBaseArtifactItem {
@@ -1900,6 +1903,36 @@ Como deseja prosseguir, Dr(a).? Você pode me orientar a:
         timestamp: new Date().toISOString()
       };
       setSessions(prev => prev.map(s => s.id === sessionId ? { ...s, messages: [...s.messages, scienceMsg] } : s));
+      setIsLoading(false);
+      return;
+    }
+
+    // ANDAMENTO PROCESSUAL: "andamento do processo da Joana" → servidor consulta o Tramitação Inteligente e a IA
+    // escreve a mensagem ao cliente. Não passa pelo RAG nem pelo chat jurídico (resposta em segundos, poucos tokens).
+    if (isProcessStatusRequest(messageText, !!(images && images.length))) {
+      setIsLoading(true);
+      let statusMsg: Message;
+      try {
+        const resp = await apiFetch('/api/processo/andamento', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: messageText }),
+        });
+        let data: ProcessStatusResponse;
+        try { data = await resp.json(); } catch { data = { status: 'erro', error: `HTTP ${resp.status}` }; }
+        statusMsg = {
+          id: generateId(),
+          role: 'assistant',
+          content: formatProcessStatusContent(data),
+          timestamp: new Date().toISOString(),
+          whatsappDraft: data.status === 'ok' && data.mensagem
+            ? { text: data.mensagem, url: buildWhatsappLink(data.cliente?.whatsapp, data.mensagem), clientName: data.cliente?.nome }
+            : undefined,
+        };
+      } catch (e: any) {
+        statusMsg = { id: generateId(), role: 'assistant', content: formatProcessStatusContent({ status: 'erro', error: e?.message }), timestamp: new Date().toISOString() };
+      }
+      setSessions(prev => prev.map(s => s.id === sessionId ? { ...s, messages: [...s.messages, statusMsg] } : s));
       setIsLoading(false);
       return;
     }
@@ -4461,6 +4494,31 @@ Como deseja prosseguir, Dr(a).? Você pode me orientar a:
                                             prose-table:text-sm prose-th:bg-slate-100 dark:prose-th:bg-slate-800 prose-th:font-bold
                                             font-inter">
                               <div dangerouslySetInnerHTML={{ __html: markdownToHtml(cleanedContent) }} />
+                            </div>
+                          )}
+
+                          {/* CARTÃO DO WHATSAPP — consulta de andamento processual */}
+                          {msg.whatsappDraft && (
+                            <div className="mt-3 flex flex-wrap items-center gap-2">
+                              {msg.whatsappDraft.url ? (
+                                <a
+                                  href={msg.whatsappDraft.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"
+                                >
+                                  📲 Abrir no WhatsApp{msg.whatsappDraft.clientName ? ` — ${msg.whatsappDraft.clientName.split(' ')[0]}` : ''}
+                                </a>
+                              ) : (
+                                <span className="text-xs text-amber-700 dark:text-amber-400">Cliente sem WhatsApp no cadastro — copie a mensagem.</span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => navigator.clipboard?.writeText(msg.whatsappDraft!.text)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+                              >
+                                <Copy className="w-3.5 h-3.5" /> Copiar mensagem
+                              </button>
                             </div>
                           )}
 
