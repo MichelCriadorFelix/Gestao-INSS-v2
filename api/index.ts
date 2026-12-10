@@ -4890,7 +4890,14 @@ app.post("/api/processo/andamento", async (req, res) => {
     const input = `[DATA DE HOJE] ${hoje}\n[CLIENTE] ${clientName}\n\n[PROCESSOS E ANDAMENTOS — mais recentes primeiro]\n${formatLawsuitsForPrompt(withMovements)}`;
     console.log(`[ANDAMENTO] Cliente "${clientName}" | ${judicial.length} processo(s) | ${totalMov} movimentações | ${input.length} chars`);
 
-    const resp: any = await Promise.race([
+    // Se o Gemini estiver fora (503 em todas as chaves), o advogado ainda recebe os andamentos reais — só sem a mensagem pronta.
+    const andamentosBrutos = withMovements.map(({ lawsuit, movements }) => ({
+      numero: lawsuit.number,
+      itens: movements.slice(0, 6).map((m: any) => `${formatMovementDate(m?.data_hora)} — ${stripMovementHtml(m?.descricao || m?.tipo_nome || '')}`),
+    }));
+    let resp: any;
+    try {
+     resp = await Promise.race([
       callGemini({
         usageKind: 'andamento',
         model: DEFAULT_GEMINI_MODEL,
@@ -4903,7 +4910,11 @@ app.post("/api/processo/andamento", async (req, res) => {
         },
       }),
       new Promise((_, reject) => setTimeout(() => reject(new Error('A redação da mensagem demorou demais (timeout de 2 min).')), 120_000)),
-    ]);
+     ]);
+    } catch (iaErr: any) {
+      console.warn('[ANDAMENTO] IA indisponível; devolvendo só os andamentos:', iaErr?.message);
+      return res.json({ status: 'sem_ia', error: iaErr?.message, cliente: { nome: clientName, whatsapp }, processos, andamentos: andamentosBrutos });
+    }
     let raw = String(resp?.text || '').trim();
     if (raw.startsWith('```')) raw = raw.replace(/^```(?:json)?/, '').replace(/```$/, '').trim();
     let parsed: any = {};

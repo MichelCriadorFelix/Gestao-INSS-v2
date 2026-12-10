@@ -33,6 +33,7 @@ export interface ProcessStatusResponse {
   resumo?: string;
   mensagem?: string;
   precisaAtencao?: boolean;
+  andamentos?: { numero: string; itens: string[] }[];
 }
 
 /** Texto (markdown) que aparece no chat para o advogado. A mensagem do cliente vai à parte, no cartão de WhatsApp. */
@@ -58,6 +59,8 @@ export function formatProcessStatusContent(r: ProcessStatusResponse): string {
       return `**${nome}** não tem processo judicial no Tramitação Inteligente${r.administrativos ? ` (há ${r.administrativos} administrativo(s), cujos andamentos do INSS a API não fornece)` : ''}.`;
     case 'sem_movimentacoes':
       return `**Andamento processual — ${nome}**\n\n${listaProcessos}\n\nO Tramitação ainda não importou movimentações desses processos (processo recém-cadastrado ou tribunal sem dados públicos). Não gerei mensagem ao cliente para não informar nada sem base.`;
+    case 'sem_ia':
+      return `**Andamento processual — ${nome}**\n\n${(r.andamentos || []).map(p => `**${p.numero}**\n${p.itens.map(i => `- ${i}`).join('\n') || '- (sem movimentações)'}`).join('\n\n')}\n\n⚠️ A IA do Google está sobrecarregada agora, então **não gerei a mensagem ao cliente**. Os andamentos acima são os reais do Tramitação. Peça de novo em alguns minutos para receber a mensagem pronta.`;
     case 'sem_token':
       return 'A integração com o Tramitação Inteligente não está configurada (falta a variável TRAMITACAO_API_TOKEN na Vercel).';
     default:

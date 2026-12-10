@@ -756,6 +756,8 @@ function realisticContext(): string {
     assert.match(formatProcessStatusContent({ status: 'ambiguo', opcoes: ['Maria A', 'Maria B'] }), /- Maria A\n- Maria B/);
     assert.match(formatProcessStatusContent({ status: 'sem_movimentacoes', cliente: { nome: 'X' }, processos: [] }), /Não gerei mensagem/);
     assert.match(formatProcessStatusContent({ status: 'erro', error: 'timeout' }), /timeout/);
+    const semIa = formatProcessStatusContent({ status: 'sem_ia', cliente: { nome: 'Renato' }, andamentos: [{ numero: 'N1', itens: ['05/12/2026 — Perícia designada'] }] });
+    assert.match(semIa, /\*\*N1\*\*\n- 05\/12\/2026 — Perícia designada/); assert.match(semIa, /não gerei a mensagem/);
   });
 
   console.log(`\n${passed} passaram, ${failed} falharam.`);
