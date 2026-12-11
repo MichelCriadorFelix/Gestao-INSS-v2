@@ -644,6 +644,25 @@ ${specialInstructions}`;
 });
 
 // Unified Backend OCR for multiple files processing
+// ==== OCR PARALELO: HELPERS INICIO ====
+// Roda fn(0..n-1) com no máximo `limit` execuções ao mesmo tempo e devolve os resultados NA ORDEM dos índices.
+// Antes o OCR lia uma página por vez (~7 s cada): PDF escaneado de 8 páginas = ~1 min.
+async function mapLimitOrdered<T>(n: number, limit: number, fn: (i: number) => Promise<T>): Promise<T[]> {
+  const out: T[] = new Array(n);
+  let next = 0;
+  const worker = async () => {
+    while (true) {
+      const i = next++;
+      if (i >= n) return;
+      out[i] = await fn(i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, n)) }, worker));
+  return out;
+}
+const OCR_PAGE_CONCURRENCY = Math.max(1, Number(process.env.OCR_PAGE_CONCURRENCY) || 4);
+// ==== OCR PARALELO: HELPERS FIM ====
+
 app.post("/api/ocr-unified", async (req, res) => {
   try {
     const { documents } = req.body;
@@ -663,7 +682,8 @@ app.post("/api/ocr-unified", async (req, res) => {
         console.log(`[OCR SERVERLESS] Extraindo OCR/Visão de ${doc.images.length} imagem(ns)/print(s) para ${doc.name}...`);
         let extractedText = "";
 
-        for (let p = 0; p < doc.images.length; p++) {
+        // Páginas em paralelo (até OCR_PAGE_CONCURRENCY por vez); a ordem do texto é preservada.
+        const ocrOnePage = async (p: number): Promise<string> => {
           const rawImg = doc.images[p];
           const base64Data = rawImg.startsWith("data:") ? rawImg.split(",")[1] : rawImg;
           const pageNum = p + 1;
@@ -681,6 +701,7 @@ DIRETRIZES:
 4. FIDELIDADE: Não omita nenhum detalhe técnico visível.`;
 
             const resp = await callGemini({
+              usageKind: 'ocr',
               model: "gemini-3.6-flash",
               contents: {
                 role: "user",
@@ -750,8 +771,10 @@ DIRETRIZES:
             pageText = `[Print/Imagem ${pageNum}: Não foi possível ler o texto ou a imagem está ilegível]`;
           }
 
-          extractedText += doc.images.length > 1 ? `[IMAGEM / PÁGINA ${pageNum}]\n${pageText}\n\n` : `${pageText}\n\n`;
-        }
+          return doc.images.length > 1 ? `[IMAGEM / PÁGINA ${pageNum}]\n${pageText}\n\n` : `${pageText}\n\n`;
+        };
+        const pageOutputs = await mapLimitOrdered(doc.images.length, OCR_PAGE_CONCURRENCY, ocrOnePage);
+        extractedText = pageOutputs.join('');
 
         if (!extractedText.trim()) {
           throw new Error(`Nenhum texto pôde ser extraído do print/imagem ${doc.name} via Vision.`);

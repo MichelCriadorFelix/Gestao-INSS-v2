@@ -698,6 +698,28 @@ function realisticContext(): string {
     assert.ok(!shouldReviewPetition(msg) && !/^\s*(?:#+\s*)?(?:AO\s+JU[ÍI]ZO|EXCELENT[ÍI]SSIM)/i.test(msg), 'a mensagem de revisão não pode ser confundida com uma peça');
   });
 
+  console.log('\nOCR em paralelo (páginas do PDF escaneado):');
+  const ocrPar = await loadFromIndex(
+    between('// ==== OCR PARALELO: HELPERS INICIO ====', '// ==== OCR PARALELO: HELPERS FIM ===='),
+    ['mapLimitOrdered'],
+  );
+  await test('mapLimitOrdered: mantém a ordem das páginas, respeita o limite e roda em paralelo', async () => {
+    let running = 0, maxRunning = 0;
+    const delays = [40, 5, 30, 1, 20, 10, 2, 25];
+    const t0 = Date.now();
+    const out = await ocrPar.mapLimitOrdered(8, 3, async (i: number) => {
+      running++; maxRunning = Math.max(maxRunning, running);
+      await new Promise(r => setTimeout(r, delays[i]));
+      running--;
+      return `p${i}`;
+    });
+    assert.deepEqual(out, ['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'], 'resultado fora de ordem');
+    assert.ok(maxRunning <= 3 && maxRunning >= 2, `concorrência ${maxRunning} fora do limite 3`);
+    assert.ok(Date.now() - t0 < 133, 'não rodou em paralelo (soma dos atrasos = 133 ms)');
+    assert.deepEqual(await ocrPar.mapLimitOrdered(0, 4, async () => 1), [], 'zero páginas');
+    assert.deepEqual(await ocrPar.mapLimitOrdered(1, 4, async (i: number) => i + 7), [7], 'uma página');
+  });
+
   console.log('\nAndamento processual (Tramitação → mensagem de WhatsApp):');
   const andamento = await loadFromIndex(
     between('// ==== ANDAMENTOS TRAMITACAO: HELPERS INICIO ====', '// ==== ANDAMENTOS TRAMITACAO: HELPERS FIM ===='),
