@@ -24,7 +24,7 @@ import { buildCrmPayload } from '../Components/crmContext';
 import { summarizeUsage, formatTokens, formatDay } from '../Components/aiUsage';
 import { PERICIA_ACIDENTE_DOCS, periciaAcidenteRespostas, periciaAcidentePostura, periciaAcidenteFoco } from '../Components/periciaAcidente';
 import { toWhatsappDigits } from '../Components/whatsappNumber';
-import { isProcessStatusRequest, buildWhatsappLink, formatProcessStatusContent } from '../Components/processStatus';
+import { isProcessStatusRequest, isClientMessageRequest, buildWhatsappLink, formatProcessStatusContent } from '../Components/processStatus';
 import { isCommittableDate } from '../Components/LazyDateInput';
 import { PERICIA_PCD_DOCS, periciaPcdRespostas, periciaPcdPostura, periciaPcdFoco } from '../Components/periciaPcd';
 import { shouldReviewPetition, deterministicPetitionChecks, parseReviewAlerts, formatReviewMessage, mergeReviewAlerts, wantsToApplyReview, reviewApplyRequest, buildReviewBase } from '../Components/petitionReview';
@@ -703,6 +703,17 @@ function realisticContext(): string {
     between('// ==== ANDAMENTOS TRAMITACAO: HELPERS INICIO ====', '// ==== ANDAMENTOS TRAMITACAO: HELPERS FIM ===='),
     ['findClientByMessage', 'extractCnjNumber', 'stripMovementHtml', 'formatLawsuitsForPrompt', 'normalizeNameText'],
   );
+  await test('pedido de texto para o cliente logo após um andamento é reconhecido (e não vira chat jurídico caro)', () => {
+    for (const ok of ['me faz o texto pra eu enviar para a cliente', 'traga o texto para enviar ao cliente', 'consegue me trazer a mensagem ao cliente hoje?',
+      'monta a mensagem pro whatsapp dele', 'preciso do texto pra mandar pra ela']) {
+      assert.equal(isClientMessageRequest(ok), true, ok);
+    }
+    for (const no of ['qual o texto do art. 59 da Lei 8.213?', 'redija a mensagem ao cliente sobre a petição de recurso', 'bom dia',
+      'faça o relatório do caso para enviar ao cliente', 'qual a mensagem de erro do sistema?']) {
+      assert.equal(isClientMessageRequest(no), false, no);
+    }
+    assert.equal(isClientMessageRequest('me faz o texto pra eu enviar para a cliente', true), false, 'com anexo vai para o chat normal');
+  });
   await test('reconhece o pedido de andamento e não confunde com trabalho jurídico', () => {
     for (const ok of ['andamento do processo da Joana', 'Qual o andamento processual do Renato?', 'o processo do Paulo andou?',
       'como está o processo da Joana Pereira?', 'novidades no processo 5000002-22.2026.4.02.5110', 'me traz a movimentação do processo do Renato']) {

@@ -4817,6 +4817,8 @@ app.post("/api/processo/andamento", async (req, res) => {
   const __t0 = Date.now();
   try {
     const message = String(req.body?.message || '').slice(0, 2000);
+    // clienteId: o chat reenvia o cliente do último andamento ("me faz o texto pro cliente") sem depender do nome na frase.
+    const clienteIdReq = req.body?.clienteId != null ? String(req.body.clienteId).slice(0, 80) : '';
     if (!message.trim()) return res.status(400).json({ status: 'erro', error: 'Mensagem vazia.' });
     if (!process.env.TRAMITACAO_API_TOKEN) {
       return res.json({ status: 'sem_token', error: 'A chave do Tramitação (TRAMITACAO_API_TOKEN) não está configurada na Vercel.' });
@@ -4844,7 +4846,8 @@ app.post("/api/processo/andamento", async (req, res) => {
       const custId = lawsuits[0]?.customers?.[0]?.id;
       if (custId) { try { tramCustomer = await tramitacaoGet(`/clientes/${custId}`); tramCustomer = tramCustomer?.customer || tramCustomer; } catch { /* telefone é opcional */ } }
     } else {
-      const found = findClientByMessage(message, clients);
+      const byId = clienteIdReq ? clients.find(c => String(c.id) === clienteIdReq) : undefined;
+      const found: ReturnType<typeof findClientByMessage> = byId ? { kind: 'match', client: byId } : findClientByMessage(message, clients);
       if (found.kind === 'none') return res.json({ status: 'cliente_nao_encontrado' });
       if (found.kind === 'ambiguous') return res.json({ status: 'ambiguo', opcoes: found.options });
       appClient = found.client;
@@ -4883,7 +4886,7 @@ app.post("/api/processo/andamento", async (req, res) => {
     }));
     const whatsapp = appClient?.whatsapp || tramCustomer?.phone_mobile || '';
     if (totalMov === 0) {
-      return res.json({ status: 'sem_movimentacoes', cliente: { nome: clientName, whatsapp }, processos });
+      return res.json({ status: 'sem_movimentacoes', cliente: { id: appClient?.id, nome: clientName, whatsapp }, processos });
     }
 
     const hoje = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
@@ -4913,7 +4916,7 @@ app.post("/api/processo/andamento", async (req, res) => {
      ]);
     } catch (iaErr: any) {
       console.warn('[ANDAMENTO] IA indisponível; devolvendo só os andamentos:', iaErr?.message);
-      return res.json({ status: 'sem_ia', error: iaErr?.message, cliente: { nome: clientName, whatsapp }, processos, andamentos: andamentosBrutos });
+      return res.json({ status: 'sem_ia', error: iaErr?.message, cliente: { id: appClient?.id, nome: clientName, whatsapp }, processos, andamentos: andamentosBrutos });
     }
     let raw = String(resp?.text || '').trim();
     if (raw.startsWith('```')) raw = raw.replace(/^```(?:json)?/, '').replace(/```$/, '').trim();
@@ -4928,7 +4931,7 @@ app.post("/api/processo/andamento", async (req, res) => {
     console.log(`[ANDAMENTO] Concluído em ${Math.round((Date.now() - __t0) / 1000)}s.`);
     return res.json({
       status: 'ok',
-      cliente: { nome: clientName, whatsapp },
+      cliente: { id: appClient?.id, nome: clientName, whatsapp },
       processos,
       resumo: String(parsed?.resumo_advogado || '').trim(),
       mensagem,

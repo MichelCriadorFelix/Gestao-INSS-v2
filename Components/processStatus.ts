@@ -16,6 +16,17 @@ export function isProcessStatusRequest(message: string, hasImages = false): bool
   return STATUS_WORDS.test(t) && PROCESS_WORD.test(t);
 }
 
+// Pedido de acompanhamento depois de um andamento: "me faz o texto pra eu enviar ao cliente", "traga a mensagem para a cliente".
+// Só vale quando a conversa acabou de mostrar um andamento (o chamador confere); aqui só se reconhece o pedido.
+const CLIENT_MESSAGE_WORD = /\b(mensagem|mensagens|msg|texto|recado|whats\s?app|zap)\b/i;
+const CLIENT_TARGET = /\b(clientes?|enviar|mandar|passar|encaminhar)\b|\bpra (?:ela|ele)\b|\bpara (?:ela|ele)\b|\b(?:dele|dela)\b/i;
+export function isClientMessageRequest(message: string, hasImages = false): boolean {
+  const t = String(message || '').trim();
+  if (!t || hasImages || t.length > 200) return false;
+  if (HEAVY_WORK.test(t)) return false;
+  return CLIENT_MESSAGE_WORD.test(t) && CLIENT_TARGET.test(t);
+}
+
 export function buildWhatsappLink(phone: string | null | undefined, text: string): string | null {
   const digits = toWhatsappDigits(phone || '');
   if (!digits) return null;
@@ -28,7 +39,7 @@ export interface ProcessStatusResponse {
   numero?: string;
   opcoes?: string[];
   administrativos?: number;
-  cliente?: { nome?: string; whatsapp?: string };
+  cliente?: { id?: string; nome?: string; whatsapp?: string };
   processos?: { numero: string; tribunal: string; titulo: string; ultimoAndamento: string | null }[];
   resumo?: string;
   mensagem?: string;

@@ -50,7 +50,7 @@ import { buildCaseDigest, detectCaseTypes } from './caseDigest';
 import { runSecondPassRag } from './secondPassRag';
 import { shouldReviewPetition, deterministicPetitionChecks, parseReviewAlerts, formatReviewMessage, mergeReviewAlerts, reviewApplyRequest, buildReviewBase } from './petitionReview';
 import { buildCrmPayload } from './crmContext';
-import { isProcessStatusRequest, formatProcessStatusContent, buildWhatsappLink, ProcessStatusResponse } from './processStatus';
+import { isProcessStatusRequest, isClientMessageRequest, formatProcessStatusContent, buildWhatsappLink, ProcessStatusResponse } from './processStatus';
 import { AiMemoryModal } from './AiMemoryModal';
 import { LegalBaseArtifactModal } from './LegalBaseArtifactModal';
 import { PersonaConfig } from './personaConfig';
@@ -90,6 +90,8 @@ interface Message {
   isReview?: boolean;
   /** Consulta de andamento processual: mensagem pronta para o cliente (cartão com botão do WhatsApp). */
   whatsappDraft?: { text: string; url: string | null; clientName?: string };
+  // Resposta de andamento processual: guarda o cliente consultado para o pedido seguinte ("me faz o texto pro cliente").
+  processStatusClientId?: string;
 }
 
 export interface LegalBaseArtifactItem {
@@ -1909,14 +1911,26 @@ Como deseja prosseguir, Dr(a).? Você pode me orientar a:
 
     // ANDAMENTO PROCESSUAL: "andamento do processo da Joana" → servidor consulta o Tramitação Inteligente e a IA
     // escreve a mensagem ao cliente. Não passa pelo RAG nem pelo chat jurídico (resposta em segundos, poucos tokens).
-    if (isProcessStatusRequest(messageText, !!(images && images.length))) {
+    // Pedido de acompanhamento logo depois de um andamento ("me faz o texto pra enviar ao cliente"): reaproveita o cliente
+    // do último andamento. Antes isso ia para o chat jurídico completo (RAG + planner, ~54 mil tokens) e demorava minutos.
+    const lastStatusClientId = (() => {
+      const msgs = sessions.find(s => s.id === sessionId)?.messages || [];
+      for (let i = msgs.length - 1; i >= 0 && i >= msgs.length - 6; i--) {
+        const m: any = msgs[i];
+        if (m.role === 'assistant' && m.processStatusClientId) return String(m.processStatusClientId);
+      }
+      return '';
+    })();
+    const isStatusFollowUp = !!lastStatusClientId && !isProcessStatusRequest(messageText, false)
+      && isClientMessageRequest(messageText, !!(images && images.length));
+    if (isProcessStatusRequest(messageText, !!(images && images.length)) || isStatusFollowUp) {
       setIsLoading(true);
       let statusMsg: Message;
       try {
         const resp = await apiFetch('/api/processo/andamento', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message: messageText }),
+          body: JSON.stringify(isStatusFollowUp ? { message: 'andamento do processo', clienteId: lastStatusClientId } : { message: messageText }),
         });
         let data: ProcessStatusResponse;
         try { data = await resp.json(); } catch { data = { status: 'erro', error: `HTTP ${resp.status}` }; }
@@ -1925,6 +1939,7 @@ Como deseja prosseguir, Dr(a).? Você pode me orientar a:
           role: 'assistant',
           content: formatProcessStatusContent(data),
           timestamp: new Date().toISOString(),
+          processStatusClientId: data.cliente?.id ? String(data.cliente.id) : undefined,
           whatsappDraft: data.status === 'ok' && data.mensagem
             ? { text: data.mensagem, url: buildWhatsappLink(data.cliente?.whatsapp, data.mensagem), clientName: data.cliente?.nome }
             : undefined,
@@ -2062,7 +2077,9 @@ Como deseja prosseguir, Dr(a).? Você pode me orientar a:
       // uma citação de fonte (marcador "FONTE:"), a conversa continua em modo RAG.
       const recentMsgs = (session?.messages || []).filter((m: any) => !m.isReview).slice(-4);
       const conversationAlreadyLegal = recentMsgs.some((m: any) =>
-        typeof m.content === 'string' && (LEGAL_DOUBT_REGEX.test(m.content) || m.content.includes('FONTE:'))
+        // Resposta de andamento processual traz só texto de movimentações ("intimação", "benefício"...), não conteúdo jurídico:
+        // não deve ligar o RAG nas mensagens seguintes (custava ~54 mil tokens por mensagem).
+        !m.processStatusClientId && typeof m.content === 'string' && (LEGAL_DOUBT_REGEX.test(m.content) || m.content.includes('FONTE:'))
       );
 
       const shouldSendRag = isReportOrPeca || isLegalDoubt || conversationAlreadyLegal || (isRevision && !isExplicitSurgicalEdit) || (isExplicitSurgicalEdit && mentionsLawsOrRag);
