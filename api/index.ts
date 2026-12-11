@@ -672,6 +672,8 @@ app.post("/api/ocr-unified", async (req, res) => {
 
     const apiKey = getOpenRouterKey();
     let unifiedText = "";
+    const ocrTimings: { doc: string; page: number; startMs: number; endMs: number }[] = [];
+    const ocrT0 = Date.now();
 
     for (let i = 0; i < documents.length; i++) {
       const doc = documents[i];
@@ -684,6 +686,8 @@ app.post("/api/ocr-unified", async (req, res) => {
 
         // Páginas em paralelo (até OCR_PAGE_CONCURRENCY por vez); a ordem do texto é preservada.
         const ocrOnePage = async (p: number): Promise<string> => {
+          const pageStartMs = Date.now() - ocrT0;
+          try {
           const rawImg = doc.images[p];
           const base64Data = rawImg.startsWith("data:") ? rawImg.split(",")[1] : rawImg;
           const pageNum = p + 1;
@@ -772,6 +776,9 @@ DIRETRIZES:
           }
 
           return doc.images.length > 1 ? `[IMAGEM / PÁGINA ${pageNum}]\n${pageText}\n\n` : `${pageText}\n\n`;
+          } finally {
+            ocrTimings.push({ doc: String(doc.name || ''), page: p + 1, startMs: pageStartMs, endMs: Date.now() - ocrT0 });
+          }
         };
         const pageOutputs = await mapLimitOrdered(doc.images.length, OCR_PAGE_CONCURRENCY, ocrOnePage);
         extractedText = pageOutputs.join('');
@@ -849,7 +856,8 @@ REGRAS:
       }
     }
 
-    res.json({ text: unifiedText });
+    // timings: diagnóstico leve (início/fim de cada página, em ms) para o painel/medições; o cliente ignora.
+    res.json({ text: unifiedText, timings: ocrTimings });
   } catch (error: any) {
     console.error("Error in Unified OCR:", error);
     res.status(500).json({ error: error.message || "Falha no OCR Unificado" });
